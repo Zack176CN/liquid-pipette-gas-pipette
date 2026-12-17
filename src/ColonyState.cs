@@ -96,15 +96,15 @@ namespace PrecisionPipette
         {
             plan = default;
             source = target = default;
-            if (start == end) return "已取消移动";
-            if (!Accessible(start) || !Accessible(end) || Grid.WorldIdx[start] != Grid.WorldIdx[end]) return "无法在这里移动";
-            if (Occupied(end) || Occupied(start)) return "不能在方块或关闭的门上取放";
+            if (start == end) return PipetteText.Cancelled;
+            if (!Accessible(start) || !Accessible(end) || Grid.WorldIdx[start] != Grid.WorldIdx[end]) return PipetteText.Unavailable;
+            if (Occupied(end) || Occupied(start)) return PipetteText.Blocked;
             source = Read(start, id);
-            if (source.Id != id || source.Phase != phase) return "源格已变化";
+            if (source.Id != id || source.Phase != phase) return PipetteText.SourceChanged;
             target = Read(end, id);
             if (target.Phase == Phase.Empty || target.Id == id)
                 return Transfer.Plan(source, target, ug, out plan);
-            if (target.Phase == Phase.Blocked || !target.Valid) return "目标格无法移动";
+            if (target.Phase == Phase.Blocked || !target.Valid) return PipetteText.InvalidTarget;
             return Transfer.Plan(source, Vacated(end, id), ug, out plan);
         }
 
@@ -208,7 +208,7 @@ namespace PrecisionPipette
                 emptyIcon = Sprite.Create(texture, new Rect(0, 0, 1, 1), Vector2.one * .5f,
                     100, 0, SpriteMeshType.FullRect);
             }
-            PopFXManager.Instance.SpawnFX(emptyIcon, "触发强制替换", null,
+            PopFXManager.Instance.SpawnFX(emptyIcon, PipetteText.Replacement, null,
                 Grid.CellToPosCCC(cell, Grid.SceneLayer.Move) + Vector3.up * .55f, 2f);
         }
 
@@ -225,7 +225,7 @@ namespace PrecisionPipette
                 if (!clock || !clock.IsPaused || Time.timeScale != 0 || Game.IsQuitting()) yield break;
                 string reason = Prepare(a, b, id, phase, ug, out Transfer plan, out Sample source, out Sample target);
                 if (reason != null) { tool.Report(reason, true); yield break; }
-                if (target.Id != (int)expected) { tool.Report("目标格已变化", true); yield break; }
+                if (target.Id != (int)expected) { tool.Report(PipetteText.TargetChanged, true); yield break; }
                 bool displace = target.Phase != Phase.Empty && target.Id != id;
                 int receiver = Grid.InvalidCell;
                 Sample old = default, relocated = default;
@@ -241,7 +241,7 @@ namespace PrecisionPipette
                 foreach (var change in changes)
                     if (!Writable(change.Cell, change.After) || !Matches(change.Cell, change.Before))
                     {
-                        tool.Report("格子已变化，已取消移动", true);
+                        tool.Report(PipetteText.CellChanged, true);
                         yield break;
                     }
                 foreach (var change in changes) Write(change.Cell, change.After);
@@ -262,7 +262,7 @@ namespace PrecisionPipette
                         }
                         long moved = plan.Moved == (double)(float)(ug / 1e9)
                             ? ug : Math.Min(ug, (long)Math.Round(plan.Moved * 1e9));
-                        tool.Report("已移动 " + (moved < 1 ? "不足 1 μg" : Dose.Format(moved)), false);
+                        tool.Report(PipetteText.Moved + (moved < 1 ? PipetteText.LessThanOne : Dose.Format(moved)), false);
                         if (replace) ShowReplacement(b);
                         yield break;
                     }
@@ -280,7 +280,7 @@ namespace PrecisionPipette
                     for (int i = 0; i < 3; i++) yield return null;
                 }
                 Debug.LogWarning("[PrecisionPipette] Grid confirmation failed for " + a + " -> " + b);
-                tool.Report("模拟结果有变，请检查附近格子", true);
+                tool.Report(PipetteText.Unconfirmed, true);
             }
             finally
             {

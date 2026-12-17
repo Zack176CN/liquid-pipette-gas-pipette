@@ -45,7 +45,7 @@ namespace PrecisionPipette
             Activate();
             transform.SetAsLastSibling();
             Sync();
-            Status("按住左键拖放，可在普通建筑格取放", false);
+            Status(PipetteText.Hint, false);
         }
 
         public void ClosePanel()
@@ -113,9 +113,9 @@ namespace PrecisionPipette
             icon.sprite = Assets.GetSprite(PipetteTool.NameOf(mode));
             icon.preserveAspect = true;
             icon.raycastTarget = false;
-            TextAt(panel, mode == Phase.Gas ? "移气管" : "移液管", 47, 2, 96, 35, 18, Pearl, TextAlignmentOptions.Left);
-            TextAt(panel, Dose.Format(Minimum) + "  –  " + Dose.Format(Maximum), 142, 2, 193, 35, 14, Pearl, TextAlignmentOptions.Right);
-            TextAt(panel, "抽取量", 15, 49, 60, 36, 16, Pearl, TextAlignmentOptions.Left);
+            TextAt(panel, PipetteText.Title(mode), 47, 2, 144, 35, 18, Pearl, TextAlignmentOptions.Left);
+            TextAt(panel, Dose.Format(Minimum) + "  –  " + Dose.Format(Maximum), 195, 2, 140, 35, 14, Pearl, TextAlignmentOptions.Right);
+            TextAt(panel, PipetteText.Amount, 15, 49, 60, 36, 15, Pearl, TextAlignmentOptions.Left);
             ButtonAt("−", 79, 49, 36, 36, () => Step(-1));
             ButtonAt("+", 298, 49, 38, 36, () => Step(1));
 
@@ -170,6 +170,10 @@ namespace PrecisionPipette
                 ButtonAt(Dose.Format(ug), 15 + 65*i, 156, 61, 27, () => SetAmount(ug, BestUnit(ug)));
             }
             note = TextAt(panel, "", 8, 187, 336, 31, 14, Muted);
+            note.fontSizeMin = 11;
+            note.fontSizeMax = 14;
+            note.enableAutoSizing = true;
+            note.overflowMode = TextOverflowModes.Ellipsis;
         }
 
         private static int BestUnit(long ug) => ug >= 1000000000 ? 3 : ug >= 1000000 ? 2 : ug >= 1000 ? 1 : 0;
@@ -180,14 +184,14 @@ namespace PrecisionPipette
             {
                 data.Set(mode, ug, Unit);
                 SyncScale();
-                Status("当前抽取量  " + Dose.Format(Value), false);
+                Status(PipetteText.Current + Dose.Format(Value), false);
             }
             else
             {
                 // 输入超限时，不要把输入到一半的数字误当作最终抽取量。
                 if (beforeEdit != 0) data.Set(mode, beforeEdit, Unit);
                 SyncScale();
-                Status("数值无效，仍使用 " + Dose.Format(Value), true);
+                Status(PipetteText.Invalid + Dose.Format(Value), true);
             }
         }
 
@@ -201,7 +205,7 @@ namespace PrecisionPipette
         {
             data.Set(mode, ug, unit);
             Sync();
-            Status("当前抽取量  " + Dose.Format(Value), false);
+            Status(PipetteText.Current + Dose.Format(Value), false);
         }
 
         private void SyncScale()

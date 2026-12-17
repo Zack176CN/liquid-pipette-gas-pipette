@@ -33,11 +33,9 @@ namespace PrecisionPipette
             {
                 string name = PipetteTool.NameOf(mode);
                 if (!Assets.Sprites.ContainsKey(name)) Assets.Sprites[name] = Icon.Load(mode);
-                string title = mode == Phase.Gas ? "移气管" : "移液管";
-                string info = mode == Phase.Gas ? "气体  1 μg 至 5 kg" : "液体  1 g 至 10 kg";
                 var action = (mode == Phase.Gas ? Entry.Gas : Entry.Liquid).GetKAction();
-                __instance.basicTools.Add(ToolMenu.CreateToolCollection(title, name, action,
-                    name, info + "\n按住左键拖放，可在普通建筑所在格取放。", false));
+                __instance.basicTools.Add(ToolMenu.CreateToolCollection(PipetteText.Title(mode), name, action,
+                    name, PipetteText.Description(mode), false));
             }
         }
     }
@@ -82,22 +80,22 @@ namespace PrecisionPipette
         private void Cancel()
         {
             start = -1;
-            Report("已取消移动", false);
+            Report(PipetteText.Cancelled, false);
         }
 
         public override void OnLeftClickDown(Vector3 pos)
         {
             start = -1;
-            if (colony.Busy) { Report("正在核对上次移动", false); return; }
+            if (colony.Busy) { Report(PipetteText.Busy, false); return; }
             int cell = Grid.PosToCell(pos);
             if (ColonyState.StateAt(cell) != Mode || Grid.Mass[cell] <= 0)
             {
-                Report(Mode == Phase.Gas ? "请从有气体的格子开始" : "请从有液体的格子开始", true);
+                Report(Mode == Phase.Gas ? PipetteText.NeedGas : PipetteText.NeedLiquid, true);
                 return;
             }
             start = cell;
             id = (int)Grid.Element[cell].id;
-            Report(Grid.Element[cell].name + " · 拖至目标格松开", false);
+            Report(Grid.Element[cell].name + PipetteText.Drag, false);
         }
 
         public override void OnLeftClickUp(Vector3 pos)

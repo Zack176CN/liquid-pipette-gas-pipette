@@ -125,23 +125,23 @@ namespace PrecisionPipette
         {
             plan = default;
             if ((source.Phase != Phase.Liquid && source.Phase != Phase.Gas) || !source.Valid)
-                return "源格已变化";
+                return PipetteText.SourceChanged;
             if (ug < Dose.Min(source.Phase) || ug > Dose.Max(source.Phase))
-                return "抽取量超出范围";
+                return PipetteText.OutOfRange;
             if (target.Phase == Phase.Empty)
             {
-                if (!Empty(target)) return "目标格有残留物";
+                if (!Empty(target)) return PipetteText.Residue;
             }
             else if (target.Phase != source.Phase || target.Id != source.Id || !target.Valid)
-                return "无法合并目标格的物质";
+                return PipetteText.CannotMerge;
             if (target.Germs > 0 && source.Germs > 0 && target.Strain != source.Strain)
-                return "两格病菌种类不同";
+                return PipetteText.DifferentGerms;
 
             double amount = Math.Min(source.Total, (double)(float)(ug / 1e9));
-            if (amount + target.Total > 10000) return "目标格压力过高";
+            if (amount + target.Total > 10000) return PipetteText.Pressure;
             int count = amount == source.Total ? source.Germs :
                 (int)Math.Floor(source.Germs * (amount / source.Total));
-            if (target.Germs > int.MaxValue - count) return "病菌数超出上限";
+            if (target.Germs > int.MaxValue - count) return PipetteText.GermLimit;
 
             Sample from = source;
             Sample to = target;
@@ -152,7 +152,7 @@ namespace PrecisionPipette
                 Add(ref from, -amount);
                 from.Germs -= count;
                 if (from.Germs == 0) from.Strain = 255;
-                if (!from.Valid) return "源格质量过小";
+                if (!from.Valid) return PipetteText.SourceTooSmall;
             }
             to.Phase = source.Phase;
             to.Id = source.Id;
@@ -161,7 +161,7 @@ namespace PrecisionPipette
             if (count > 0) to.Strain = source.Strain;
             to.Germs += count;
             Add(ref to, amount);
-            if (!to.Valid) return "无法安全写入目标格";
+            if (!to.Valid) return PipetteText.UnsafeTarget;
             plan = new Transfer { From = from, To = to, Moved = amount };
             return null;
         }
