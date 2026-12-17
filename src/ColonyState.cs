@@ -51,13 +51,23 @@ namespace PrecisionPipette
 
         private static bool Occupied(int cell)
         {
-            // 网格砖、透气砖和打开的门可以含气体，不能只看模拟里的元素和质量。
-            if (Grid.IsSolidCell(cell) || Grid.Element[cell].IsSolid || Grid.Foundation[cell] || Grid.HasDoor[cell])
-                return true;
-            if (Grid.Objects[cell, (int)ObjectLayer.FoundationTile] != null) return true;
-            var building = Grid.Objects[cell, (int)ObjectLayer.Building];
-            return building != null && (building.GetComponent<SimCellOccupier>() != null ||
-                building.GetComponent<Door>() != null);
+            Element element = Grid.Element[cell];
+            if (Grid.IsSolidCell(cell) || element.IsSolid ||
+                (element.id != SimHashes.Vacuum && !element.IsGas && !element.IsLiquid)) return true;
+            var obj = Grid.Objects[cell, (int)ObjectLayer.Building];
+            // 门打开时仍有地基标记。网格砖和透气砖则始终算方块。
+            if (Grid.HasDoor[cell])
+            {
+                var door = obj == null ? null : obj.GetComponent<Door>();
+                return door == null || !door.IsOpen();
+            }
+            if (Grid.Foundation[cell] || Grid.Objects[cell, (int)ObjectLayer.FoundationTile] != null) return true;
+            if (obj == null) return false;
+            // 建造完成后的几帧内，建筑层和模拟层的占格标记可能尚未同步。
+            var building = obj.GetComponent<Building>();
+            if (building != null && building.Def.IsFoundation) return true;
+            var occupier = obj.GetComponent<SimCellOccupier>();
+            return occupier != null && occupier.doReplaceElement;
         }
 
         public static bool Open(int cell) => Accessible(cell) && !Occupied(cell);
@@ -70,23 +80,82 @@ namespace PrecisionPipette
             return Grid.IsLiquid(cell) ? Phase.Liquid : Phase.Blocked;
         }
 
-        private Sample Read(int cell, int movingId)
+        private Sample Read(int cell, int incomingId)
         {
             var phase = StateAt(cell);
-            return new Sample(phase, (int)Grid.Element[cell].id, Grid.Mass[cell], Grid.Temperature[cell],
-                Grid.DiseaseCount[cell], Grid.DiseaseIdx[cell], Extra(cell, movingId));
+            int id = (int)Grid.Element[cell].id;
+            return new Sample(phase, id, Grid.Mass[cell], Grid.Temperature[cell],
+                Grid.DiseaseCount[cell], Grid.DiseaseIdx[cell], Extra(cell, phase == Phase.Empty ? incomingId : id));
         }
 
-        public string Validate(int start, int end, int id, Phase phase, long ug, out Transfer plan)
+        public string Validate(int start, int end, int id, Phase phase, long ug, out Transfer plan) =>
+            Prepare(start, end, id, phase, ug, out plan, out _, out _);
+
+        private string Prepare(int start, int end, int id, Phase phase, long ug, out Transfer plan,
+            out Sample source, out Sample target)
         {
             plan = default;
+            source = target = default;
             if (start == end) return "已取消移动";
             if (!Accessible(start) || !Accessible(end) || Grid.WorldIdx[start] != Grid.WorldIdx[end]) return "无法在这里移动";
-            if (Occupied(end)) return "目标格已被方块或门占用";
-            if (Occupied(start)) return "源格已被方块或门占用";
-            var source = Read(start, id);
+            if (Occupied(end) || Occupied(start)) return "不能在方块或关闭的门上取放";
+            source = Read(start, id);
             if (source.Id != id || source.Phase != phase) return "源格已变化";
-            return Transfer.Plan(source, Read(end, id), ug, out plan);
+            target = Read(end, id);
+            if (target.Phase == Phase.Empty || target.Id == id)
+                return Transfer.Plan(source, target, ug, out plan);
+            if (target.Phase == Phase.Blocked || !target.Valid) return "目标格无法移动";
+            return Transfer.Plan(source, Vacated(end, id), ug, out plan);
+        }
+
+        private Sample Vacated(int cell, int id) =>
+            new Sample(Phase.Empty, (int)SimHashes.Vacuum, 0, 0, remainder: Extra(cell, id));
+
+        // 只在松手后的提交阶段搜索，鼠标悬停时不遍历地图。
+        private readonly Queue<int> frontier = new Queue<int>();
+        private readonly HashSet<int> visited = new HashSet<int>();
+
+        private void Visit(int cell, int world)
+        {
+            if (Grid.IsValidCellInWorld(cell, world) && visited.Add(cell) && Open(cell))
+                frontier.Enqueue(cell);
+        }
+
+        private int FindSpace(int start, int end, bool emptied, Sample displaced,
+            out Sample previous, out Sample final)
+        {
+            int world = Grid.WorldIdx[end];
+            frontier.Clear();
+            visited.Clear();
+            visited.Add(end);
+            frontier.Enqueue(end);
+            while (frontier.Count > 0)
+            {
+                int cell = frontier.Dequeue();
+                if (cell != end && (cell != start || emptied))
+                {
+                    previous = cell == start ? Vacated(start, displaced.Id) : Read(cell, displaced.Id);
+                    // 避免把被挤开的整格液体叠进已经满载的格子，导致液压损坏附近墙砖。
+                    bool overfill = previous.Phase == Phase.Liquid && previous.Id == displaced.Id &&
+                        previous.Total + displaced.Total > Grid.Element[cell].maxMass;
+                    if (!overfill && Transfer.TryReceive(displaced, previous, out final)) return cell;
+                }
+                Visit(Grid.CellAbove(cell), world);
+                Visit(Grid.CellLeft(cell), world);
+                Visit(Grid.CellRight(cell), world);
+                Visit(Grid.CellBelow(cell), world);
+            }
+            previous = final = default;
+            return Grid.InvalidCell;
+        }
+
+        private static bool Writable(int cell, Sample value)
+        {
+            if (!Open(cell)) return false;
+            if (value.Phase == Phase.Empty) return value.Kg == 0 && value.Germs == 0;
+            var element = ElementLoader.FindElementByHash((SimHashes)value.Id);
+            return element != null && !element.IsSolid && value.Valid &&
+                ((value.Phase == Phase.Gas && element.IsGas) || (value.Phase == Phase.Liquid && element.IsLiquid));
         }
 
         private static void Write(int cell, Sample value)
@@ -111,10 +180,39 @@ namespace PrecisionPipette
             if (Busy) return;
             string reason = Validate(a, b, id, phase, ug, out _);
             if (reason != null) { tool.Report(reason, true); return; }
-            StartCoroutine(Commit(a, b, id, phase, ug, tool));
+            StartCoroutine(Commit(a, b, id, phase, ug, tool, Grid.Element[b].id));
         }
 
-        private IEnumerator Commit(int a, int b, int id, Phase phase, long ug, PipetteTool tool)
+        private struct Change
+        {
+            public readonly int Cell;
+            public readonly Sample Before, After;
+            public Change(int cell, Sample before, Sample after)
+            {
+                Cell = cell;
+                Before = before;
+                After = after;
+            }
+        }
+
+        private static Sprite emptyIcon;
+        private static void ShowReplacement(int cell)
+        {
+            if (PopFXManager.Instance == null) return;
+            // 原版浮字在图标为 null 时会显示白块，复用透明像素以免影响其他浮字。
+            if (!emptyIcon)
+            {
+                var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                texture.SetPixel(0, 0, Color.clear);
+                texture.Apply(false, true);
+                emptyIcon = Sprite.Create(texture, new Rect(0, 0, 1, 1), Vector2.one * .5f,
+                    100, 0, SpriteMeshType.FullRect);
+            }
+            PopFXManager.Instance.SpawnFX(emptyIcon, "触发强制替换", null,
+                Grid.CellToPosCCC(cell, Grid.SceneLayer.Move) + Vector3.up * .55f, 2f);
+        }
+
+        private IEnumerator Commit(int a, int b, int id, Phase phase, long ug, PipetteTool tool, SimHashes expected)
         {
             Busy = true;
             var clock = SpeedControlScreen.Instance;
@@ -125,33 +223,64 @@ namespace PrecisionPipette
                 if (resume) clock.Pause(false);
                 for (int i = 0; i < 3; i++) yield return null;
                 if (!clock || !clock.IsPaused || Time.timeScale != 0 || Game.IsQuitting()) yield break;
-                string reason = Validate(a, b, id, phase, ug, out Transfer plan);
+                string reason = Prepare(a, b, id, phase, ug, out Transfer plan, out Sample source, out Sample target);
                 if (reason != null) { tool.Report(reason, true); yield break; }
-                Sample beforeA = Read(a, id), beforeB = Read(b, id);
-                Write(a, plan.From);
-                Write(b, plan.To);
+                if (target.Id != (int)expected) { tool.Report("目标格已变化", true); yield break; }
+                bool displace = target.Phase != Phase.Empty && target.Id != id;
+                int receiver = Grid.InvalidCell;
+                Sample old = default, relocated = default;
+                if (displace)
+                    receiver = FindSpace(a, b, plan.From.Phase == Phase.Empty, target, out old, out relocated);
+                bool replace = displace && receiver == Grid.InvalidCell;
+                // 全部取空时，原物质也可以进源格。每个格子只写一次。
+                var changes = new Change[receiver != Grid.InvalidCell && receiver != a ? 3 : 2];
+                changes[0] = new Change(a, source, receiver == a ? relocated : plan.From);
+                changes[1] = new Change(b, target, plan.To);
+                if (changes.Length == 3) changes[2] = new Change(receiver, old, relocated);
+                // 整组预检，连回滚也不允许把固体列为待写入的元素。
+                foreach (var change in changes)
+                    if (!Writable(change.Cell, change.After) || !Matches(change.Cell, change.Before))
+                    {
+                        tool.Report("格子已变化，已取消移动", true);
+                        yield break;
+                    }
+                foreach (var change in changes) Write(change.Cell, change.After);
                 for (int i = 0; i < 8; i++)
                 {
                     yield return null;
-                    if (Matches(a, plan.From) && Matches(b, plan.To))
+                    bool done = true;
+                    foreach (var change in changes)
+                        if (!Matches(change.Cell, change.After)) { done = false; break; }
+                    if (done)
                     {
-                        Remember(a, id, plan.From.Remainder);
-                        Remember(b, id, plan.To.Remainder);
+                        foreach (var change in changes)
+                        {
+                            if (change.Before.Phase != Phase.Empty)
+                                Remember(change.Cell, change.Before.Id, 0);
+                            if (change.After.Phase != Phase.Empty)
+                                Remember(change.Cell, change.After.Id, change.After.Remainder);
+                        }
                         long moved = plan.Moved == (double)(float)(ug / 1e9)
                             ? ug : Math.Min(ug, (long)Math.Round(plan.Moved * 1e9));
                         tool.Report("已移动 " + (moved < 1 ? "不足 1 μg" : Dose.Format(moved)), false);
+                        if (replace) ShowReplacement(b);
                         yield break;
                     }
                 }
-                // 只在另一格仍为原值时回滚本次写入，不覆盖外部更改。
+                // 仅在所有格子仍是这次操作的原值或提交值时撤回部分写入。
                 if (clock && clock.IsPaused && Time.timeScale == 0 && !Game.IsQuitting())
                 {
-                    if (Open(a) && Matches(a, plan.From) && Matches(b, beforeB)) Write(a, beforeA);
-                    else if (Open(b) && Matches(b, plan.To) && Matches(a, beforeA)) Write(b, beforeB);
+                    bool safe = true;
+                    foreach (var change in changes)
+                        if (!Writable(change.Cell, change.Before) || !(Matches(change.Cell, change.Before) || Matches(change.Cell, change.After)))
+                            safe = false;
+                    if (safe)
+                        foreach (var change in changes)
+                            if (!Matches(change.Cell, change.Before)) Write(change.Cell, change.Before);
                     for (int i = 0; i < 3; i++) yield return null;
                 }
                 Debug.LogWarning("[PrecisionPipette] Grid confirmation failed for " + a + " -> " + b);
-                tool.Report("模拟结果有变，请检查两格", true);
+                tool.Report("模拟结果有变，请检查附近格子", true);
             }
             finally
             {

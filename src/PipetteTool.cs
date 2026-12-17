@@ -37,7 +37,7 @@ namespace PrecisionPipette
                 string info = mode == Phase.Gas ? "气体  1 μg 至 5 kg" : "液体  1 g 至 10 kg";
                 var action = (mode == Phase.Gas ? Entry.Gas : Entry.Liquid).GetKAction();
                 __instance.basicTools.Add(ToolMenu.CreateToolCollection(title, name, action,
-                    name, info + "\n按住左键，拖到真空或同种物质上松开。", false));
+                    name, info + "\n按住左键拖放，可在普通建筑所在格取放。", false));
             }
         }
     }

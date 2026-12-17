@@ -45,7 +45,7 @@ namespace PrecisionPipette
             Activate();
             transform.SetAsLastSibling();
             Sync();
-            Status("按住左键拖至真空或同种物质", false);
+            Status("按住左键拖放，可在普通建筑格取放", false);
         }
 
         public void ClosePanel()

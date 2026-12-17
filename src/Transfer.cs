@@ -91,6 +91,36 @@ namespace PrecisionPipette
             cell.Remainder = Math.Max(0, left);
         }
 
+        // 被挤开的物质整格移走，不受滴管单次抽取量限制。
+        internal static bool TryReceive(Sample displaced, Sample target, out Sample result)
+        {
+            result = default;
+            if (!displaced.Valid || (displaced.Phase != Phase.Gas && displaced.Phase != Phase.Liquid))
+                return false;
+            if (target.Phase == Phase.Empty)
+            {
+                if (!Empty(target)) return false;
+                result = displaced;
+                Add(ref result, target.Remainder);
+            }
+            else
+            {
+                if (target.Phase != displaced.Phase || target.Id != displaced.Id || !target.Valid ||
+                    (target.Germs > 0 && displaced.Germs > 0 && target.Strain != displaced.Strain) ||
+                    target.Germs > int.MaxValue - displaced.Germs) return false;
+                result = target;
+                result.Kelvin = (float)((target.Kelvin * target.Total + displaced.Kelvin * displaced.Total) /
+                    (target.Total + displaced.Total));
+                result.Germs += displaced.Germs;
+                if (displaced.Germs > 0) result.Strain = displaced.Strain;
+                Add(ref result, displaced.Total);
+            }
+            return displaced.Total + target.Total <= 10000 && result.Valid;
+        }
+
+        private static bool Empty(Sample cell) => cell.Phase == Phase.Empty && cell.Kg == 0 &&
+            cell.Germs == 0 && cell.Remainder >= 0 && cell.Remainder < 0.001;
+
         public static string Plan(Sample source, Sample target, long ug, out Transfer plan)
         {
             plan = default;
@@ -100,11 +130,10 @@ namespace PrecisionPipette
                 return "抽取量超出范围";
             if (target.Phase == Phase.Empty)
             {
-                if (target.Kg != 0 || target.Germs != 0 || !(target.Remainder >= 0 && target.Remainder < 0.001))
-                    return "目标格有残留物";
+                if (!Empty(target)) return "目标格有残留物";
             }
             else if (target.Phase != source.Phase || target.Id != source.Id || !target.Valid)
-                return "只能移入真空或同种物质";
+                return "无法合并目标格的物质";
             if (target.Germs > 0 && source.Germs > 0 && target.Strain != source.Strain)
                 return "两格病菌种类不同";
 
